@@ -17,10 +17,16 @@ class LANGUAGE(Enum):
 
 class GlobalConstants:
     """全局常量集中管理"""
-    APP_VERSION = "5.7.8"
+    APP_VERSION = "5.7.9"
     GITHUB_URL = "https://github.com/starmcc/qs-beanfun-5"
     GITHUB_API_URL = "https://api.github.com/repos/starmcc/qs-beanfun-5"
     NAV_API_URL = "https://gitee.com/starmcc/qs-beanfun-nav/raw/master/config.json"
+    # 台湾橘子登录域名（原 https://login.beanfun.com 已变更）
+    TW_LOGIN_BASE_URL = "https://login.games.gamania.com"
+    # 台湾橘子进阶验证/验证码域名（原 https://tw.newlogin.beanfun.com 已变更）
+    TW_AUTH_BASE_URL = "https://auth.games.gamania.com"
+    # 台湾橘子门户域名（原 https://tw.beanfun.com 已变更）
+    TW_PORTAL_BASE_URL = "https://tw.games.gamania.com"
 
 
 class _GlobalConfig:

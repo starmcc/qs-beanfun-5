@@ -79,8 +79,16 @@ def __get_cpu_disk_code():
         return _generate_fallback_key()
 
 
-# 全局AES密钥
-GLOBAL_AES_KEY = __get_cpu_disk_code()
+# 全局AES密钥（惰性求值：首次使用时才计算，避免 import 时触发硬件探测）
+_GLOBAL_AES_KEY_CACHE = None
+
+
+def _get_global_aes_key() -> str:
+    """获取全局 AES 密钥（惰性缓存，首次调用时计算一次）"""
+    global _GLOBAL_AES_KEY_CACHE
+    if _GLOBAL_AES_KEY_CACHE is None:
+        _GLOBAL_AES_KEY_CACHE = __get_cpu_disk_code()
+    return _GLOBAL_AES_KEY_CACHE
 
 
 def decrypt_des_no_pkcs_hex(text):
@@ -101,7 +109,7 @@ def decrypt_des_no_pkcs_hex(text):
 def decrypt_aes(text: str) -> str:
     """AES解密"""
     try:
-        key_bytes = GLOBAL_AES_KEY.encode('utf-8')
+        key_bytes = _get_global_aes_key().encode('utf-8')
         ciphertext = base64.b64decode(text.encode('utf-8'))
         cipher = AES.new(key_bytes, AES.MODE_ECB)
         plaintext = cipher.decrypt(ciphertext)
@@ -115,7 +123,7 @@ def decrypt_aes(text: str) -> str:
 def encrypt_aes(text: str) -> str:
     """AES加密"""
     try:
-        key_bytes = GLOBAL_AES_KEY.encode('utf-8')
+        key_bytes = _get_global_aes_key().encode('utf-8')
         text_bytes = text.encode('utf-8')
         cipher = AES.new(key_bytes, AES.MODE_ECB)
         padded_text = pad(text_bytes, AES.block_size)

@@ -33,7 +33,7 @@ class QsClient:
     def get_session_key(self) -> Tuple[bool, str]:
         url = ''
         if GLOBAL_CONFIG.now_login_type == ActType.TW.value:
-            url = 'https://tw.beanfun.com/beanfun_block/bflogin/default.aspx'
+            url = f'{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/bflogin/default.aspx'
         else:
             url = "https://bfweb.hk.beanfun.com/beanfun_block/bflogin/default.aspx"
         params = {'service': '999999_T0'}
@@ -41,12 +41,17 @@ class QsClient:
         if response.status_code != 200:
             return False, '登入失败,请检查网络环境[0]'
         redirect_urls = [r.url for r in response.history]
-        for url in redirect_urls:
-            match = re.search(r'skey=([\w]+)', str(url))
+        # 同时匹配 pSKey 与 skey（大小写不敏感）
+        for redirect_url in redirect_urls:
+            match = re.search(r'(?:pSKey|skey)=([\w]+)', str(redirect_url), re.IGNORECASE)
             if match:
                 return True, match.group(1)
+        # 检测重定向链中是否出现 BlockIPMessage.htm（IP 被锁定）
+        for redirect_url in redirect_urls:
+            if 'BlockIPMessage.htm' in str(redirect_url):
+                return False, '登入频繁,IP已自动被官方锁定,请检查网络环境'
         result_text = response.text.encode('iso-8859-1').decode('utf-8')
-        if "IP已自動被系統鎖定" in result_text:
+        if "IP已自動被系統鎖定" in result_text or 'BlockIPMessage.htm' in result_text:
             return False, '登入频繁,IP已自动被官方锁定,请检查网络环境'
         return False, f'登入失败,请检查网络环境\n{result_text}'
 

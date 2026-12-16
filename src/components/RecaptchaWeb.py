@@ -9,12 +9,14 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngin
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QDialog, QVBoxLayout
 
+from src.config.GlobalConfig import GlobalConstants
+
 WEBVIEW_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
 )
 
-START_URL = "https://tw.beanfun.com/beanfun_block/bflogin/default.aspx?service=999999_T0"
+START_URL = f"{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/bflogin/default.aspx?service=999999_T0"
 
 RECAPTCHA_INIT_SCRIPT = r"""
 (() => {
@@ -197,7 +199,7 @@ class RecaptchaWindow(QDialog):
             return
 
         current_url = self.browser.url().toString()
-        if "beanfun.com" not in current_url:
+        if "beanfun.com" not in current_url and "gamania.com" not in current_url:
             return
 
         prelude = f"window.__RECAPTCHA_STEP__ = {self.step!r};\n"

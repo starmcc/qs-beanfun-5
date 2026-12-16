@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QWidget
 
 from src.client import QsClient
 from src.config import Config
-from src.config.GlobalConfig import GLOBAL_CONFIG, ActType
+from src.config.GlobalConfig import GLOBAL_CONFIG, ActType, GlobalConstants
 from src.models.Account import Account
 from src.models.ActInfoResult import ActInfoResult
 from src.utils import BaseTools, SystemCom, BoxPop, SchedulerManager, WinManager
@@ -193,7 +193,7 @@ class MainWin(QWidget, Ui_Main):
         msg = ('未检测到 GGM（Gamania Games Manager）安装\n'
                '是否前往官网下载安装？')
         if BoxPop.question(self, msg):
-            webbrowser.open('https://tw.beanfun.com/ggm/index.aspx')
+            webbrowser.open(f'{GlobalConstants.TW_PORTAL_BASE_URL}/ggm/index.aspx')
         self.nowAccount.dynamic_pwd = None
         self.lineEdit_dynamicPwd.setText(None)
 

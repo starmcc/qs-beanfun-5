@@ -5,6 +5,7 @@ from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import QDialog
 
 from src.client import RequestClient
+from src.config.GlobalConfig import GlobalConstants
 from src.models.LoginRecord import LoginRecord
 from src.utils import BoxPop, WinManager
 from src.views.Ui_TwAdv import Ui_TwAdv
@@ -49,7 +50,7 @@ class TwAdvWin(QDialog, Ui_TwAdv):
             't': self.samplecaptcha,
             'd': time.time() * 1000
         }
-        rsp = RequestClient.get_instance().get('https://tw.newlogin.beanfun.com/LoginCheck/BotDetectCaptcha.ashx',
+        rsp = RequestClient.get_instance().get(f'{GlobalConstants.TW_AUTH_BASE_URL}/LoginCheck/BotDetectCaptcha.ashx',
                                                params=params)
         # 先将二进制数据转换为QImage对象
         image = QImage.fromData(rsp.content)

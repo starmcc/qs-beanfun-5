@@ -7,6 +7,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QDialog
 
 from src.client import RequestClient, QsClient
+from src.config.GlobalConfig import GlobalConstants
 from src.models.LoginRecord import LoginRecord
 from src.utils import SchedulerManager, WinManager
 from src.config.I18n import I18N
@@ -65,7 +66,7 @@ class IntermediateLoginWin(QDialog, Ui_IntermediateLogin):
         akey = ''
         try:
             # 开始轮询请求获取登录状态
-            rsp = RequestClient.get_instance().post('https://tw.newlogin.beanfun.com/login/bfAPPAutoLogin.ashx', data={'lt': self.login_record.lt})
+            rsp = RequestClient.get_instance().post(f'{GlobalConstants.TW_AUTH_BASE_URL}/login/bfAPPAutoLogin.ashx', data={'lt': self.login_record.lt})
             if rsp.status_code != 200:
                 return -1, akey
             entry = json.loads(rsp.text)
@@ -74,7 +75,7 @@ class IntermediateLoginWin(QDialog, Ui_IntermediateLogin):
                 return int_result, akey
             if int_result != 2:
                 return int_result, akey
-            rsp = RequestClient.get_instance().get('https://tw.newlogin.beanfun.com/login/' + entry.get('StrReslut'))
+            rsp = RequestClient.get_instance().get(f'{GlobalConstants.TW_AUTH_BASE_URL}/login/' + entry.get('StrReslut'))
             if rsp.status_code != 200:
                 return int_result, akey
             data_list = re.findall(r'AuthKey\.value\s=\s"(.*?)";parent', rsp.text)

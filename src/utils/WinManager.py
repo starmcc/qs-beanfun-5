@@ -92,10 +92,20 @@ class __WindowDragFilter(QObject):
     def eventFilter(self, obj, event):
         # 鼠标按下：判断是否点击了"非交互控件"（即允许拖动的区域）
         if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
-            # 获取点击的控件
-            clicked_widget = self.window.childAt(event.pos())
+            # 先复位可能残留的拖动状态（例如上次在窗口外释放导致未收到 Release）
+            self.dragging = False
+            # 获取点击的控件（event.pos() 是相对于 obj 的坐标，需转换到 window 坐标系）
+            pos_in_window = self.window.mapFromGlobal(event.globalPosition().toPoint())
+            clicked_widget = self.window.childAt(pos_in_window)
             # 允许拖动的条件：点击的是窗口本身，或非交互控件（如标签、空白区域）
-            if not clicked_widget or isinstance(clicked_widget, (QWidget, QLabel)):
+            # 注意：QLineEdit/QPushButton 等交互控件继承自 QWidget，不能仅用 isinstance(QWidget) 判断，
+            # 否则会拦截输入框的鼠标按下导致无法聚焦输入。
+            if not clicked_widget or self.__is_draggable_widget(clicked_widget):
+                # 优先使用系统原生移动（startSystemMove），避免手动 move() 导致的焦点/鼠标抓取异常
+                handle = self.window.windowHandle()
+                if handle is not None and handle.startSystemMove():
+                    return True
+                # 兜底：手动拖动
                 self.dragging = True
                 global_pt = event.globalPosition().toPoint()
                 self.start_pos = global_pt - self.window.frameGeometry().topLeft()
@@ -109,11 +119,29 @@ class __WindowDragFilter(QObject):
 
         # 鼠标释放：结束拖动
         elif event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
-            self.dragging = False
-            return True
+            # 只有确实处于拖动状态时才拦截释放事件；否则放行给子控件，
+            # 避免吞掉输入框等控件的鼠标释放导致无法聚焦/输入。
+            if self.dragging:
+                self.dragging = False
+                return True
+            return super().eventFilter(obj, event)
 
         # 其他事件不拦截
         return super().eventFilter(obj, event)
+
+    @staticmethod
+    def __is_draggable_widget(widget) -> bool:
+        """判断控件是否属于可拖动区域（非交互控件）。
+
+        仅当控件是纯容器/标签类控件时才允许拖动；输入框、按钮、下拉框等
+        交互控件必须放行鼠标事件，否则会导致无法点击聚焦、无法输入。
+        """
+        # 交互控件一律不拦截
+        if isinstance(widget, (QLineEdit, QPushButton, QCheckBox, QRadioButton,
+                               QComboBox, QGroupBox)):
+            return False
+        # 标签、纯容器允许拖动
+        return isinstance(widget, (QWidget, QLabel))
 
 
 def __build_title_bar(window, config: TitleBarConfig):

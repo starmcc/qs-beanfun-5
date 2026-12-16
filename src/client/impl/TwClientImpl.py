@@ -9,7 +9,7 @@ from typing import Tuple
 from src.client import RequestClient
 from src.client.QsClient import QsClient
 from src.config import Config
-from src.config.GlobalConfig import GLOBAL_CONFIG
+from src.config.GlobalConfig import GLOBAL_CONFIG, GlobalConstants
 from src.models.Account import Account
 from src.models.ActInfoResult import ActInfoResult
 from src.models.LoginRecord import LoginRecord
@@ -21,7 +21,7 @@ from src.utils import SystemCom
 class TwClientImpl(QsClient):
 
     def get_login_index(self) -> str:
-        return "https://tw.beanfun.com/beanfun_block/bflogin/default.aspx?service=999999_T0"
+        return f"{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/bflogin/default.aspx?service=999999_T0"
 
     def login(self, act: str, pwd: str,
               check_token=None,
@@ -38,7 +38,7 @@ class TwClientImpl(QsClient):
 
         # 2. 获取Index页面和__RequestVerificationToken
         params = {'pSKey': session_key}
-        rsp = RequestClient.get_instance().get('https://login.beanfun.com/Login/Index', params=params)
+        rsp = RequestClient.get_instance().get(f'{GlobalConstants.TW_LOGIN_BASE_URL}/Login/Index', params=params)
         if rsp.status_code != 200:
             login_record.message = f"获取Index失败，状态码：{rsp.status_code}"
             return login_record
@@ -51,12 +51,13 @@ class TwClientImpl(QsClient):
 
         headers = {
             'content-type': 'application/json; charset=utf-8',
-            'referer': f'https://login.beanfun.com/Login/Index?pSKey={session_key}',
+            'referer': f'{GlobalConstants.TW_LOGIN_BASE_URL}/Login/Index?pSKey={session_key}',
+            'Origin': GlobalConstants.TW_LOGIN_BASE_URL,
             'RequestVerificationToken': form_token,
         }
 
         # 3. CheckAccountType（带check_token）
-        check_url = 'https://login.beanfun.com/Login/CheckAccountType'
+        check_url = f'{GlobalConstants.TW_LOGIN_BASE_URL}/Login/CheckAccountType'
         params = {'Account': act}
         if check_token:
             params['Captcha'] = check_token
@@ -80,7 +81,7 @@ class TwClientImpl(QsClient):
             return login_record
 
         # 4. AccountLogin（带login_token或服务器回传的captcha）
-        login_url = 'https://login.beanfun.com/Login/AccountLogin'
+        login_url = f'{GlobalConstants.TW_LOGIN_BASE_URL}/Login/AccountLogin'
         login_json = {
             'Account': act,
             'Pasw': pwd,
@@ -124,11 +125,27 @@ class TwClientImpl(QsClient):
             return login_record
 
         # 5. SendLogin 获取表单
-        send_url = 'https://login.beanfun.com/Login/SendLogin'
-        headers_send = {'Referer': f'https://login.beanfun.com/Login/Index?pSKey={session_key}'}
+        send_url = f'{GlobalConstants.TW_LOGIN_BASE_URL}/Login/SendLogin'
+        headers_send = {
+            'Referer': f'{GlobalConstants.TW_LOGIN_BASE_URL}/Login/Index?pSKey={session_key}',
+            'Origin': GlobalConstants.TW_LOGIN_BASE_URL,
+        }
         rsp = RequestClient.get_instance().get(send_url, headers=headers_send)
         if rsp.status_code != 200:
             login_record.message = f"SendLogin请求失败，状态码：{rsp.status_code}"
+            return login_record
+
+        # 分支：SendLogin 直接 302 跳回门户（不再返回表单），此时 bfWebToken 已在 cookie 中
+        final_url = str(getattr(rsp, 'url', '') or '')
+        if rsp.status_code in (301, 302, 303, 307, 308) or (
+                final_url and GlobalConstants.TW_LOGIN_BASE_URL not in final_url):
+            bf_token = self.__extract_bf_web_token_from_cookies()
+            if bf_token:
+                login_record.bfWebToken = bf_token
+                login_record.status = True
+                login_record.message = '登录成功！'
+                return login_record
+            login_record.message = 'SendLogin跳转后未获取到bfWebToken'
             return login_record
 
         # 解析表单（和原逻辑相同，但更健壮）
@@ -145,26 +162,46 @@ class TwClientImpl(QsClient):
             return login_record
 
         # 6. POST return.aspx 提取bfWebToken
-        return_headers = {'Referer': 'https://login.beanfun.com/'}
+        return_headers = {
+            'Referer': f'{GlobalConstants.TW_LOGIN_BASE_URL}/',
+            'Origin': GlobalConstants.TW_LOGIN_BASE_URL,
+        }
         rsp = RequestClient.get_instance().post(
-            "https://tw.beanfun.com/beanfun_block/bflogin/return.aspx",
+            f"{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/bflogin/return.aspx",
             data=payload, headers=return_headers, allow_redirects=False
         )
         set_cookie = rsp.headers.get("Set-Cookie", "")
         bf_token_match = re.search(r"bfWebToken=([^;]+)", set_cookie)
         if not bf_token_match:
-            login_record.message = '获取bfWebToken失败'
-            return login_record
-
-        login_record.bfWebToken = bf_token_match.group(1)
+            # 兜底：从 cookie jar 中查找
+            bf_token = self.__extract_bf_web_token_from_cookies()
+            if not bf_token:
+                login_record.message = '获取bfWebToken失败'
+                return login_record
+            bf_token_match = None
+            login_record.bfWebToken = bf_token
+        else:
+            login_record.bfWebToken = bf_token_match.group(1)
         login_record.status = True
         login_record.message = '登录成功！'
         return login_record
 
+    @staticmethod
+    def __extract_bf_web_token_from_cookies() -> str:
+        """从 cookie jar 中提取 bfWebToken（兼容不同域名）"""
+        try:
+            cookies = RequestClient.get_instance().client.cookies
+            for cookie in cookies:
+                if cookie.name == 'bfWebToken' and cookie.value:
+                    return cookie.value
+        except Exception:
+            pass
+        return ''
+
     def get_account_list(self, bf_web_token: str) -> ActInfoResult:
         actResult = ActInfoResult()
         # 1. 先访问 auth.aspx 获取 cookie 副作用
-        auth_url = "https://tw.beanfun.com/beanfun_block/auth.aspx"
+        auth_url = f"{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/auth.aspx"
         auth_params = {
             'channel': 'game_zone',
             'page_and_query': 'game_start.aspx?service_code_and_region=610074_T9',
@@ -175,7 +212,7 @@ class TwClientImpl(QsClient):
         # 2. 访问账号列表页面 game_server_account_list.aspx
         now = datetime.datetime.now()
         str_date_time = f"{now.year}{now.month}{now.day}{now.hour}{now.minute}{now.second}{now.minute}"
-        url = "https://tw.beanfun.com/beanfun_block/game_zone/game_server_account_list.aspx"
+        url = f"{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/game_zone/game_server_account_list.aspx"
         params = {
             'sc': '610074',
             'sr': 'T9',
@@ -229,7 +266,7 @@ class TwClientImpl(QsClient):
             actResult.account_limit = int(num_match.group(0))
 
     def __get_act_create_time(self, sn: str):
-        url = "https://tw.beanfun.com/beanfun_block/game_zone/game_start_step2.aspx"
+        url = f"{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/game_zone/game_start_step2.aspx"
         now = datetime.datetime.now()
         str_date_time = f"{now.year}{now.month}{now.day}{now.hour}{now.minute}{now.second}{now.minute}"
         params = {
@@ -245,7 +282,7 @@ class TwClientImpl(QsClient):
         return dataList[0] if dataList else None
 
     def add_account(self, new_name: str) -> Tuple[bool, str]:
-        url = 'https://tw.beanfun.com/generic_handlers/gamezone.ashx'
+        url = f'{GlobalConstants.TW_PORTAL_BASE_URL}/generic_handlers/gamezone.ashx'
         data = {
             'strFunction': 'AddServiceAccount',
             'npsc': '',
@@ -259,7 +296,7 @@ class TwClientImpl(QsClient):
         return self.result_json_handler(rsp, '创建')
 
     def change_account_name(self, account_id: str, new_name: str) -> Tuple[bool, str]:
-        url = "https://tw.beanfun.com/generic_handlers/gamezone.ashx"
+        url = f"{GlobalConstants.TW_PORTAL_BASE_URL}/generic_handlers/gamezone.ashx"
         data = {
             'strFunction': 'ChangeServiceAccountDisplayName',
             'sl': '610074_T9',
@@ -274,7 +311,7 @@ class TwClientImpl(QsClient):
             return None
 
         # 1. 获取 game_start_step2.aspx，解析 m_objData（sn / data）与账号信息
-        url = "https://tw.beanfun.com/beanfun_block/game_zone/game_start_step2.aspx"
+        url = f"{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/game_zone/game_start_step2.aspx"
         params = {
             'service_code': '610074',
             'service_region': 'T9',
@@ -299,7 +336,7 @@ class TwClientImpl(QsClient):
             account.create_time = data_list[0] if data_list else None
 
         # 2. 记录服务启动
-        url = "https://tw.beanfun.com/beanfun_block/generic_handlers/record_service_start.ashx"
+        url = f"{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/generic_handlers/record_service_start.ashx"
         data = {
             'service_code': '610074',
             'service_region': 'T9',
@@ -336,7 +373,7 @@ class TwClientImpl(QsClient):
                 launch_ticket = ticket_match.group(1)
 
         # 4. 获取动态密码（新接口 get_webstart_otp_v2.ashx，POST JSON）
-        url = "https://tw.beanfun.com/beanfun_block/generic_handlers/get_webstart_otp_v2.ashx"
+        url = f"{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/generic_handlers/get_webstart_otp_v2.ashx"
         json_data = {
             'SN': polling_key,
             'LaunchTicket': launch_ticket,
@@ -374,35 +411,35 @@ class TwClientImpl(QsClient):
         return De2Utils.decrypt_ggm_strings(otp_data[8:], otp_data[:8])
 
     def get_web_url_member_center(self, bf_web_token: str) -> str:
-        return 'https://tw.beanfun.com/TW/auth.aspx?channel=member&page_and_query=index_new.aspx&web_token=' + bf_web_token
+        return f'{GlobalConstants.TW_PORTAL_BASE_URL}/TW/auth.aspx?channel=member&page_and_query=index_new.aspx&web_token=' + bf_web_token
 
     def get_web_url_service_center(self) -> str:
-        return 'https://tw.beanfun.com/customerservice/www/main.aspx'
+        return f'{GlobalConstants.TW_PORTAL_BASE_URL}/customerservice/www/main.aspx'
 
     def get_web_url_user_recharge(self, bf_web_token: str) -> str:
-        return 'https://tw.beanfun.com/TW/auth.aspx?channel=gash&page_and_query=default.aspx%3Fservice_code%3D999999%26service_region%3DT0&web_token=' + bf_web_token
+        return f'{GlobalConstants.TW_PORTAL_BASE_URL}/TW/auth.aspx?channel=gash&page_and_query=default.aspx%3Fservice_code%3D999999%26service_region%3DT0&web_token=' + bf_web_token
 
     def get_web_url_register(self) -> str:
         time = datetime.datetime.now().strftime('%Y%m%d%H%M%S.%f')[:-3]
         return 'https://bfweb.beanfun.com/Register/register?isbfApp=0&service=999999_T0&dt=' + time
 
     def get_web_url_forgot_pwd(self) -> str:
-        return 'https://tw.beanfun.com/member/forgot_pwd.aspx'
+        return f'{GlobalConstants.TW_PORTAL_BASE_URL}/member/forgot_pwd.aspx'
 
     def heartbeat(self):
         rsp = RequestClient.get_instance().get(
-            'https://tw.beanfun.com/beanfun_block/generic_handlers/echo_token.ashx?webtoken=1')
+            f'{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/generic_handlers/echo_token.ashx?webtoken=1')
         logging.info(f'heartbeat')
 
     def login_out(self):
         RequestClient.get_instance().get(
-            f'https://tw.beanfun.com/generic_handlers/remove_bflogin_session.ashx?d={int(time.time() * 1000)}')
+            f'{GlobalConstants.TW_PORTAL_BASE_URL}/generic_handlers/remove_bflogin_session.ashx?d={int(time.time() * 1000)}')
 
     def dual_very_login(self, login_result: LoginRecord) -> LoginRecord:
         pass
 
     def get_game_points(self, bf_web_token: str) -> int:
-        url = 'https://tw.beanfun.com/beanfun_block/generic_handlers/get_remain_point.ashx'
+        url = f'{GlobalConstants.TW_PORTAL_BASE_URL}/beanfun_block/generic_handlers/get_remain_point.ashx'
         params = {
             'noCacheIE': datetime.datetime.now().strftime("%Y%m%d%H%M%S.%f")[:-3],
             'webtoken': "1"
